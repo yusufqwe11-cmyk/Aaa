@@ -1,0 +1,77 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Projeyi Google Drive'dan indir
+        env:
+          DRIVE_LINK: 'BURAYA_DRIVE_LINKINI_YAPISTIRIN'
+        run: |
+          ID=$(echo "$DRIVE_LINK" | sed -n 's#.*/d/\([^/?]*\).*#\1#p')
+          if [ -z "$ID" ]; then
+            ID=$(echo "$DRIVE_LINK" | sed -n 's#.*[?&]id=\([^&]*\).*#\1#p')
+          fi
+          if [ -z "$ID" ]; then
+            echo "         DRIVE_LINK: 'https://drive.google.com/file/d/DOSYA_KIMLIGI/view?usp=sharing'
+"
+            exit 1
+          fi
+          echo "Kullanılan dosya kimliği: $ID"
+          curl -L -o project.zip "https://drive.google.com/uc?export=download&confirm=t&id=$ID"
+          if ! unzip -tq project.zip > /dev/null 2>&1; then
+            echo "HATA: İndirilen dosya zip değil. Drive'da 'Bağlantısı olan herkes' ayarını ve linki kontrol edin."
+            head -c 300 project.zip
+            exit 1
+          fi
+          unzip -q project.zip -d /tmp/axion
+          if [ -d /tmp/axion/AXION ]; then
+            cp -r /tmp/axion/AXION/. .
+          else
+            cp -r /tmp/axion/. .
+          fi
+
+      - name: Temel dosyaları kontrol et
+        run: |
+          for f in settings.gradle.kts build.gradle.kts gradle.properties app/build.gradle.kts app/src/main/AndroidManifest.xml; do
+            if [ ! -f "$f" ]; then
+              echo "EKSİK DOSYA: $f"
+              exit 1
+            fi
+          done
+          echo "Temel dosyalar tamam."
+
+      - name: Java 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Gradle 8.9 kur
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: APK derle
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:assembleDebug --no-daemon --stacktrace --continue 2>&1 | tee build.log
+
+      - name: Hata özeti
+        if: failure()
+        run: |
+          echo "=== What went wrong ==="
+          grep -A10 "What went wrong" build.log | head -n 40 || true
+          echo "=== Derleme hataları ==="
+          grep -E "^e: |error:|FAILURE|Execution failed" build.log | head -n 60 || true
+
+      - name: APK'yı yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: AXION-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
